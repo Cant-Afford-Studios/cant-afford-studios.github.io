@@ -224,3 +224,7 @@ fabric.properties
 # https://plugins.jetbrains.com/plugin/8053-azure-toolkit-for-intellij
 
 # End of https://www.toptal.com/developers/gitignore/api/web,webstorm,visualstudiocode,jetbrains
+
+# Published static-site assets
+!assets/css/retro.css
+!assets/js/retro.js
