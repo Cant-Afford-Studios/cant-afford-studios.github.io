@@ -9,7 +9,7 @@
   const menu = document.querySelector('.menu');
   const listeners = new AbortController();
   const signal = listeners.signal;
-  const pointer = { x: innerWidth / 2, y: innerHeight / 2, speed: 0 };
+  const pointer = { x: innerWidth / 2, y: innerHeight / 2, speed: 0, hasMoved: false };
   let lastPointerTime = 0;
   let disposed = false;
   let disposeLogo = () => {};
@@ -90,23 +90,23 @@
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, smallScreen.matches ? 1 : 1.5));
     renderer.setClearColor(0x000000, 0);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = .95;
+    renderer.toneMappingExposure = 1.15;
     if (THREE.SRGBColorSpace) renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    const ambient = new THREE.HemisphereLight(0xffead0, 0x3c2a1b, 1.05);
-    const keyLight = new THREE.DirectionalLight(0xffe0b0, 2);
-    const rimLight = new THREE.DirectionalLight(0xc58a4d, .8);
+    const ambient = new THREE.HemisphereLight(0xffefd8, 0x73553a, 2.3);
+    const keyLight = new THREE.DirectionalLight(0xffe0b0, 1.55);
+    const frontFill = new THREE.DirectionalLight(0xfff2dc, .75);
+    const sideFill = new THREE.DirectionalLight(0xffd9aa, .5);
+    const rimLight = new THREE.DirectionalLight(0xc58a4d, .2);
     keyLight.position.set(-3.5, 4.5, 7);
+    frontFill.position.set(4, 2, 6);
+    sideFill.position.set(-5, -1, 3);
     rimLight.position.set(4, 1, -3);
-    scene.add(ambient, keyLight, rimLight);
+    scene.add(ambient, keyLight, frontFill, sideFill, rimLight);
 
     const logo = new THREE.Group();
     scene.add(logo);
 
-    const brandGold = new THREE.Color(
-      getComputedStyle(document.documentElement).getPropertyValue('--gold').trim() || 0xefb735
-    );
-    const modelGold = brandGold.clone().lerp(new THREE.Color('#9c7445'), .4);
     let projectedWidth = 0;
     let projectedHeight = 0;
     const crtConfig = Object.assign({
@@ -156,104 +156,35 @@
       materials.forEach(material => material.dispose());
     }
 
-    function createPaintMaps(seed, anisotropy) {
-      const size = smallScreen.matches ? 256 : 512;
-      const colorCanvas = document.createElement('canvas');
-      const surfaceCanvas = document.createElement('canvas');
-      colorCanvas.width = colorCanvas.height = size;
-      surfaceCanvas.width = surfaceCanvas.height = size;
-      const colorContext = colorCanvas.getContext('2d');
-      const surfaceContext = surfaceCanvas.getContext('2d');
-      let state = seed >>> 0;
-      const random = () => {
-        state = (state * 1664525 + 1013904223) >>> 0;
-        return state / 4294967296;
-      };
+    async function loadMaterialMaps(THREE, anisotropy) {
+      const textureLoader = new THREE.TextureLoader();
+      const mapTypes = ['BaseColor', 'Displacement', 'Emission', 'Metallic', 'Normal', 'Roughness'];
+      const materials = {};
 
-      colorContext.fillStyle = '#fff';
-      colorContext.fillRect(0, 0, size, size);
-      surfaceContext.fillStyle = '#909090';
-      surfaceContext.fillRect(0, 0, size, size);
+      await Promise.all(['box', 'coin'].map(async materialName => {
+        const maps = {};
+        await Promise.all(mapTypes.map(async mapType => {
+          const texture = await textureLoader.loadAsync(
+            `images/materials/${materialName}_${mapType}.png`
+          );
+          texture.flipY = false;
+          texture.needsUpdate = true;
+          texture.anisotropy = anisotropy;
+          if (mapType === 'BaseColor' || mapType === 'Emission') {
+            texture.colorSpace = THREE.SRGBColorSpace;
+          }
+          maps[mapType] = texture;
+        }));
+        materials[materialName] = maps;
+      }));
 
-      const colorWash = colorContext.createLinearGradient(0, 0, size, size);
-      colorWash.addColorStop(0, 'rgba(255, 242, 207, .28)');
-      colorWash.addColorStop(.48, 'rgba(255, 255, 255, 0)');
-      colorWash.addColorStop(1, 'rgba(55, 24, 8, .2)');
-      colorContext.fillStyle = colorWash;
-      colorContext.fillRect(0, 0, size, size);
+      return materials;
+    }
 
-      const surfaceWash = surfaceContext.createLinearGradient(0, 0, size, size);
-      surfaceWash.addColorStop(0, 'rgba(255, 255, 255, .16)');
-      surfaceWash.addColorStop(.48, 'rgba(255, 255, 255, 0)');
-      surfaceWash.addColorStop(1, 'rgba(0, 0, 0, .14)');
-      surfaceContext.fillStyle = surfaceWash;
-      surfaceContext.fillRect(0, 0, size, size);
-
-      const brushAngle = seed % 2 ? -.38 : .24;
-      for (let index = 0; index < 115; index += 1) {
-        const x = random() * size;
-        const y = random() * size;
-        const length = size * (.035 + random() * .24);
-        const width = size * (.002 + random() * .018);
-        const angle = brushAngle + (random() - .5) * .55;
-        const bend = (random() - .5) * length * .28;
-        const highlight = random() > .48;
-        const opacity = .035 + random() * .12;
-        const directionX = Math.cos(angle) * length;
-        const directionY = Math.sin(angle) * length;
-
-        colorContext.beginPath();
-        colorContext.moveTo(x, y);
-        colorContext.quadraticCurveTo(
-          x + directionX * .5 - directionY * .12,
-          y + directionY * .5 + directionX * .12 + bend,
-          x + directionX,
-          y + directionY
-        );
-        colorContext.lineWidth = width;
-        colorContext.lineCap = 'round';
-        colorContext.strokeStyle = highlight
-          ? `rgba(255, 239, 199, ${opacity})`
-          : `rgba(55, 24, 8, ${opacity})`;
-        colorContext.stroke();
-
-        surfaceContext.beginPath();
-        surfaceContext.moveTo(x, y);
-        surfaceContext.quadraticCurveTo(
-          x + directionX * .5 - directionY * .12,
-          y + directionY * .5 + directionX * .12 + bend,
-          x + directionX,
-          y + directionY
-        );
-        surfaceContext.lineWidth = width;
-        surfaceContext.lineCap = 'round';
-        surfaceContext.strokeStyle = highlight
-          ? `rgba(255, 255, 255, ${opacity * .65})`
-          : `rgba(0, 0, 0, ${opacity * .65})`;
-        surfaceContext.stroke();
-      }
-
-      for (let index = 0; index < 240; index += 1) {
-        const x = random() * size;
-        const y = random() * size;
-        const fleckSize = size * (.001 + random() * .004);
-        const highlight = random() > .42;
-        colorContext.fillStyle = highlight
-          ? 'rgba(255, 239, 199, .16)'
-          : 'rgba(55, 24, 8, .12)';
-        colorContext.fillRect(x, y, fleckSize * 2.4, fleckSize);
-        surfaceContext.fillStyle = highlight
-          ? 'rgba(255, 255, 255, .22)'
-          : 'rgba(0, 0, 0, .18)';
-        surfaceContext.fillRect(x, y, fleckSize * 2.4, fleckSize);
-      }
-
-      const colorMap = new THREE.CanvasTexture(colorCanvas);
-      colorMap.colorSpace = THREE.SRGBColorSpace;
-      colorMap.anisotropy = anisotropy;
-      const surfaceMap = new THREE.CanvasTexture(surfaceCanvas);
-      surfaceMap.anisotropy = anisotropy;
-      return { colorMap, surfaceMap };
+    function disposeMaterialMaps(materialMaps) {
+      Object.values(materialMaps).forEach(maps => {
+        Object.values(maps).forEach(texture => texture.dispose());
+      });
     }
 
     function addPaintedEdges(THREE, mesh, isGold) {
@@ -420,8 +351,24 @@
     let modelReady = false;
     let animationFrame = 0;
     let lastFrame = 0;
+    let coinObject = null;
+    let coinState = 'floating';
+    let coinProgress = 0;
+    let coinFloatHeight = 0;
+    let coinRestPosition = null;
+    let coinFloatPosition = null;
+    let coinInsertPosition = null;
+    let coinMotionStart = null;
+    let coinRestRotation = null;
+    let coinRestScale = null;
+    let boxConfettiOrigin = null;
+    const confettiParticles = [];
+    let coinHoverTarget = 0;
+    const coinRestCenter = new THREE.Vector3();
+    let coinScreenX = 0;
+    let coinScreenY = 0;
     const modelLoader = new GLTFLoader();
-    modelLoader.load('images/cas-logo.glb', gltf => {
+    modelLoader.load('images/cas-logo.glb', async gltf => {
       const model = gltf.scene;
       if (disposed) {
         disposeResources(model);
@@ -440,6 +387,34 @@
       model.scale.setScalar(4.4 / largestDimension);
       model.rotation.y = Math.PI / 4;
       model.updateMatrixWorld(true);
+      coinObject = model.getObjectByName('coin');
+      if (coinObject) {
+        coinRestPosition = coinObject.position.clone();
+        coinFloatPosition = coinRestPosition.clone();
+        coinFloatHeight = .8 / model.scale.y;
+        coinFloatPosition.y += coinFloatHeight;
+        coinInsertPosition = coinRestPosition.clone();
+        coinMotionStart = coinFloatPosition.clone();
+        coinRestRotation = coinObject.rotation.clone();
+        coinRestScale = coinObject.scale.clone();
+        const coinBounds = new THREE.Box3().setFromObject(coinObject);
+        coinRestCenter.copy(coinBounds.getCenter(new THREE.Vector3()));
+        coinObject.parent.worldToLocal(coinRestCenter);
+
+        const boxObject = model.getObjectByName('box');
+        if (boxObject) {
+          const boxBounds = new THREE.Box3().setFromObject(boxObject);
+          const boxCenter = boxBounds.getCenter(new THREE.Vector3());
+          coinObject.parent.worldToLocal(boxCenter);
+          coinInsertPosition.copy(boxCenter);
+          boxConfettiOrigin = logo.worldToLocal(new THREE.Vector3(
+            (boxBounds.min.x + boxBounds.max.x) / 2,
+            boxBounds.max.y + .08,
+            (boxBounds.min.z + boxBounds.max.z) / 2
+          ));
+        }
+        coinObject.position.copy(coinFloatPosition);
+      }
       const framedBounds = new THREE.Box3().setFromObject(model);
       const framedCenter = framedBounds.getCenter(new THREE.Vector3());
       camera.position.set(framedCenter.x, framedCenter.y + 5, framedCenter.z + 10);
@@ -457,39 +432,76 @@
       }
       projectedWidth = cameraBounds.max.x - cameraBounds.min.x;
       projectedHeight = cameraBounds.max.y - cameraBounds.min.y;
-      model.traverse(object => {
-        if (!object.isMesh) return;
-        const materials = Array.isArray(object.material)
-          ? object.material
-          : object.material ? [object.material] : [];
-        let isGoldMesh = false;
-        materials.forEach(material => {
-          if (!material.color) return;
-          const isGold = /gold|coin/i.test(material.name);
-          isGoldMesh = isGoldMesh || isGold;
-          const maps = createPaintMaps(
-            isGold ? 9137 : 4822,
-            renderer.capabilities.getMaxAnisotropy()
-          );
-          material.map = maps.colorMap;
-          material.bumpMap = maps.surfaceMap;
-          material.bumpScale = isGold ? .012 : .022;
-          if (isGold) material.color.copy(modelGold);
-          else material.color.set('#9d704c');
-          if ('metalness' in material) material.metalness = isGold ? .24 : .03;
-          if ('roughness' in material) material.roughness = isGold ? .58 : .76;
-          material.needsUpdate = true;
-          addCrtShader(material);
+      let materialMaps;
+      try {
+        materialMaps = await loadMaterialMaps(
+          THREE,
+          renderer.capabilities.getMaxAnisotropy()
+        );
+        if (disposed) {
+          disposeMaterialMaps(materialMaps);
+          disposeResources(model);
+          return;
+        }
+
+        model.traverse(object => {
+          if (!object.isMesh) return;
+          const originalMaterials = Array.isArray(object.material)
+            ? object.material
+            : object.material ? [object.material] : [];
+          const materials = originalMaterials.map(material => {
+            if (/gold|coin/i.test(material.name) ||
+              !material.isMeshStandardMaterial || material.isMeshPhysicalMaterial) return material;
+
+            const physicalDefaults = new THREE.MeshPhysicalMaterial();
+            Object.keys(physicalDefaults).forEach(property => {
+              if (!(property in material)) material[property] = physicalDefaults[property];
+            });
+            physicalDefaults.dispose();
+            const physicalMaterial = new THREE.MeshPhysicalMaterial().copy(material);
+            physicalMaterial.name = material.name;
+            physicalMaterial.specularIntensity = .15;
+            physicalMaterial.specularColor.set('#c9a982');
+            material.dispose();
+            return physicalMaterial;
+          });
+          object.material = Array.isArray(object.material) ? materials : materials[0];
+          let isGoldMesh = false;
+          materials.forEach(material => {
+            if (!material.color) return;
+            const isGold = /gold|coin/i.test(material.name);
+            isGoldMesh = isGoldMesh || isGold;
+            const maps = materialMaps[isGold ? 'coin' : 'box'];
+            material.color.set('#fff');
+            material.map = maps.BaseColor;
+            material.displacementMap = maps.Displacement;
+            material.displacementScale = isGold ? .015 : .025;
+            material.displacementBias = isGold ? -.0075 : -.0125;
+            material.emissiveMap = maps.Emission;
+            material.emissive.set('#fff');
+            material.metalnessMap = maps.Metallic;
+            material.normalMap = maps.Normal;
+            material.roughnessMap = maps.Roughness;
+            if ('metalness' in material) material.metalness = isGold ? .22 : .03;
+            if ('roughness' in material) material.roughness = isGold ? .78 : 1;
+            material.needsUpdate = true;
+            addCrtShader(material);
+          });
+          addPaintedEdges(THREE, object, isGoldMesh);
         });
-        addPaintedEdges(THREE, object, isGoldMesh);
-      });
-      logo.add(model);
-      resize();
-      logoObject.classList.remove('logo-static');
-      logoObject.classList.add('logo-3d-ready');
-      modelReady = true;
-      if (reducedMotion) renderer.render(scene, camera);
-      else if (!document.hidden) animationFrame = requestAnimationFrame(render);
+        materialMaps = null;
+        logo.add(model);
+        resize();
+        logoObject.classList.remove('logo-static');
+        logoObject.classList.add('logo-3d-ready');
+        modelReady = true;
+        if (reducedMotion) renderer.render(scene, camera);
+        else if (!document.hidden) animationFrame = requestAnimationFrame(render);
+      } catch (error) {
+        if (materialMaps) disposeMaterialMaps(materialMaps);
+        disposeResources(model);
+        showStaticLogo(error);
+      }
     }, undefined, showStaticLogo);
 
     const resizeObserver = new ResizeObserver(resize);
@@ -515,6 +527,65 @@
       camera.bottom = -viewHeight / 2;
       camera.updateProjectionMatrix();
       if (reducedMotion) renderer.render(scene, camera);
+    }
+
+    function burstConfetti() {
+      if (!boxConfettiOrigin) return;
+      const colors = [0xffc857, 0xf45b35, 0x43b9a3, 0xfff0c2, 0x7653a6];
+      for (let index = 0; index < 32; index++) {
+        const material = new THREE.MeshBasicMaterial({
+          color: colors[Math.floor(Math.random() * colors.length)],
+          side: THREE.DoubleSide,
+          transparent: true,
+          depthWrite: false
+        });
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(.045, .075, .018),
+          material
+        );
+        mesh.position.copy(boxConfettiOrigin);
+        mesh.position.x += (Math.random() - .5) * .2;
+        mesh.position.z += (Math.random() - .5) * .2;
+        logo.add(mesh);
+        const angle = Math.random() * Math.PI * 2;
+        const speed = .65 + Math.random() * 1.15;
+        confettiParticles.push({
+          mesh,
+          velocity: new THREE.Vector3(
+            Math.cos(angle) * speed,
+            1.2 + Math.random() * 1.4,
+            Math.sin(angle) * speed * .65
+          ),
+          spin: new THREE.Vector3(
+            (Math.random() - .5) * 12,
+            (Math.random() - .5) * 12,
+            (Math.random() - .5) * 12
+          ),
+          age: 0,
+          duration: 1.25 + Math.random() * .45
+        });
+      }
+    }
+
+    function updateConfetti(delta) {
+      for (let index = confettiParticles.length - 1; index >= 0; index--) {
+        const particle = confettiParticles[index];
+        particle.age += delta;
+        if (particle.age >= particle.duration) {
+          logo.remove(particle.mesh);
+          particle.mesh.geometry.dispose();
+          particle.mesh.material.dispose();
+          confettiParticles.splice(index, 1);
+          continue;
+        }
+
+        particle.velocity.y -= 2.8 * delta;
+        particle.mesh.position.addScaledVector(particle.velocity, delta);
+        particle.mesh.rotation.x += particle.spin.x * delta;
+        particle.mesh.rotation.y += particle.spin.y * delta;
+        particle.mesh.rotation.z += particle.spin.z * delta;
+        particle.mesh.material.opacity = Math.min(1, (particle.duration - particle.age) * 2);
+      }
     }
 
     function render(now) {
@@ -564,14 +635,74 @@
         });
         const movement = velocityResponse * proximity;
         const noiseStrength = proximity * (.18 + velocityResponse * .82);
-        const targetX = -.05 - relativeY * proximity * .32 + movement * .09 + Math.sin(time * .65) * .012;
-        const targetY = .1 + relativeX * proximity * .46 + movement * Math.sign(relativeX) * .04 + Math.sin(time * .42) * .02;
+        if (coinObject && coinObject.parent) {
+          const coinAnchor = coinRestCenter.clone();
+          const floatPosition = coinFloatPosition.clone();
+          floatPosition.y += Math.sin(time * 2.4) * .06;
+          coinAnchor.add(floatPosition).sub(coinRestPosition);
+          coinObject.parent.localToWorld(coinAnchor);
+          coinAnchor.project(camera);
+          coinScreenX = bounds.left + (coinAnchor.x * .5 + .5) * bounds.width;
+          coinScreenY = bounds.top + (.5 - coinAnchor.y * .5) * bounds.height;
+          const hoverRange = Math.max(bounds.width, bounds.height) * .22;
+          const hoverDistance = Math.hypot(pointer.x - coinScreenX, pointer.y - coinScreenY);
+          coinHoverTarget = pointer.hasMoved
+            ? Math.max(0, 1 - hoverDistance / hoverRange)
+            : 0;
+          if (coinState === 'floating') {
+            coinObject.position.copy(floatPosition);
+            coinObject.rotation.copy(coinRestRotation);
+            if (coinHoverTarget > .55) {
+              coinState = 'inserting';
+              coinProgress = 0;
+              coinMotionStart.copy(floatPosition);
+            }
+          } else if (coinState === 'inserting') {
+            coinProgress = Math.min(1, coinProgress + delta / .72);
+            const easedProgress = coinProgress * coinProgress * (3 - 2 * coinProgress);
+            coinObject.position.lerpVectors(coinMotionStart, coinInsertPosition, easedProgress);
+            coinObject.position.y += Math.sin(coinProgress * Math.PI) * .32;
+            coinObject.rotation.copy(coinRestRotation);
+            coinObject.rotation.z += easedProgress * Math.PI / 2;
+            coinObject.scale.copy(coinRestScale).multiplyScalar(1 - easedProgress * .35);
+            if (coinProgress === 1) {
+              coinObject.visible = false;
+              coinState = 'inserted';
+              coinProgress = 0;
+              burstConfetti();
+            }
+          } else if (coinState === 'inserted') {
+            if (!pointer.hasMoved || hoverDistance > hoverRange * 1.6) {
+              coinObject.position.copy(coinInsertPosition);
+              coinObject.visible = true;
+              coinState = 'resetting';
+              coinProgress = 0;
+            }
+          } else if (coinState === 'resetting') {
+            coinProgress = Math.min(1, coinProgress + delta / .5);
+            const easedProgress = coinProgress * coinProgress * (3 - 2 * coinProgress);
+            coinObject.position.lerpVectors(coinInsertPosition, floatPosition, easedProgress);
+            coinObject.rotation.copy(coinRestRotation);
+            coinObject.rotation.z += (1 - easedProgress) * Math.PI / 2;
+            coinObject.scale.copy(coinRestScale).multiplyScalar(.65 + easedProgress * .35);
+            if (coinProgress === 1) {
+              coinState = 'floating';
+              coinProgress = 0;
+              coinObject.position.copy(floatPosition);
+              coinObject.rotation.copy(coinRestRotation);
+              coinObject.scale.copy(coinRestScale);
+            }
+          }
+        }
+        updateConfetti(delta);
+        const targetX = -.08 - relativeY * proximity * .52 + movement * .16 + Math.sin(time * .65) * .018;
+        const targetY = .14 + relativeX * proximity * .68 + movement * Math.sign(relativeX) * .1 + Math.sin(time * .42) * .03;
         logoObject.style.setProperty('--logo-noise-opacity', String(noiseStrength * .48));
         logoObject.classList.toggle('noise-active', noiseStrength > .06);
-        logo.rotation.x += (targetX - logo.rotation.x) * Math.min(1, delta * 6);
-        logo.rotation.y += (targetY - logo.rotation.y) * Math.min(1, delta * 6);
-        logo.rotation.z += (relativeX * proximity * -.06 + movement * Math.sign(relativeX) * .025 - logo.rotation.z) * Math.min(1, delta * 4);
-        logo.position.y = Math.sin(time * 1.05) * .045 + proximity * .055 + movement * .025;
+        logo.rotation.x += (targetX - logo.rotation.x) * Math.min(1, delta * 5);
+        logo.rotation.y += (targetY - logo.rotation.y) * Math.min(1, delta * 5);
+        logo.rotation.z += (relativeX * proximity * -.12 + movement * Math.sign(relativeX) * .06 - logo.rotation.z) * Math.min(1, delta * 4);
+        logo.position.y = Math.sin(time * 1.05) * .06 + proximity * .085 + movement * .04;
         keyLight.position.x += ((-3.5 + relativeX * 3 * proximity + movement * 1.3) - keyLight.position.x) * .06;
         keyLight.position.y += ((4.5 - relativeY * 2 * proximity) - keyLight.position.y) * .06;
         pointer.speed *= Math.exp(-delta * 4.5);
@@ -853,6 +984,7 @@
       pointer.x = event.clientX;
       pointer.y = event.clientY;
       pointer.speed = speed;
+      pointer.hasMoved = true;
       lastPointerTime = now;
       state.targetX = event.clientX;
       state.targetY = event.clientY;
@@ -927,6 +1059,10 @@
     resize();
     window.addEventListener('resize', resize, { passive: true, signal });
     window.addEventListener('pointermove', trackPointer, { passive: true, signal });
+    window.addEventListener('pointerleave', () => {
+      pointer.hasMoved = false;
+      pointer.speed = 0;
+    }, { passive: true, signal });
     window.addEventListener('pointerdown', event => {
       trackPointer(event);
       state.intensity = Math.min(config.intensity, state.intensity + .25);
